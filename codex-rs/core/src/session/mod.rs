@@ -3026,7 +3026,7 @@ impl Session {
         new_rate_limits: RateLimitSnapshot,
     ) {
         self.record_rate_limits_info(new_rate_limits).await;
-        self.send_token_count_event(turn_context).await;
+        self.send_rate_limits_event(turn_context).await;
     }
 
     pub(crate) async fn record_rate_limits_info(&self, new_rate_limits: RateLimitSnapshot) {
@@ -3060,6 +3060,21 @@ impl Session {
             state.token_info_and_rate_limits()
         };
         let event = EventMsg::TokenCount(TokenCountEvent { info, rate_limits });
+        self.send_event(turn_context, event).await;
+    }
+
+    pub(crate) async fn send_rate_limits_event(&self, turn_context: &TurnContext) {
+        let rate_limits = {
+            let state = self.state.lock().await;
+            state.latest_rate_limits.clone()
+        };
+        if rate_limits.is_none() {
+            return;
+        }
+        let event = EventMsg::TokenCount(TokenCountEvent {
+            info: None,
+            rate_limits,
+        });
         self.send_event(turn_context, event).await;
     }
 
