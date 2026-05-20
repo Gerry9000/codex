@@ -306,13 +306,13 @@ fn find_marketplace_for_plugin(
     }
 }
 
-struct ConfiguredMarketplaceSnapshotIssue {
-    marketplace_name: String,
-    path: PathBuf,
-    message: String,
+pub(crate) struct ConfiguredMarketplaceSnapshotIssue {
+    pub(crate) marketplace_name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) message: String,
 }
 
-fn ensure_configured_marketplace_snapshots_loaded(
+pub(crate) fn ensure_configured_marketplace_snapshots_loaded(
     codex_home: &std::path::Path,
     plugins_input: &PluginsConfigInput,
     load_errors: &[MarketplaceListError],
@@ -343,7 +343,7 @@ fn ensure_configured_marketplace_snapshots_loaded(
     bail!("failed to load configured marketplace snapshot(s):\n{issue_lines}");
 }
 
-fn configured_marketplace_snapshot_issues(
+pub(crate) fn configured_marketplace_snapshot_issues(
     codex_home: &std::path::Path,
     plugins_input: &PluginsConfigInput,
     load_errors: &[MarketplaceListError],
