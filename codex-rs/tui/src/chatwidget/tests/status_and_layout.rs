@@ -13,6 +13,51 @@ fn enable_test_ambient_pet(chat: &mut ChatWidget) {
     chat.install_test_ambient_pet_for_tests(/*animations_enabled*/ false);
 }
 
+fn rate_limit_snapshot_for(
+    limit_id: &str,
+    percent: i32,
+    rate_limit_reached_type: Option<RateLimitReachedType>,
+) -> RateLimitSnapshot {
+    RateLimitSnapshot {
+        limit_id: Some(limit_id.to_string()),
+        limit_name: Some(limit_id.to_string()),
+        primary: Some(RateLimitWindow {
+            used_percent: percent,
+            window_duration_mins: Some(60),
+            resets_at: None,
+        }),
+        secondary: None,
+        credits: None,
+        plan_type: None,
+        rate_limit_reached_type,
+    }
+}
+
+fn set_current_model_metered_limit(chat: &mut ChatWidget, limit_id: &str) {
+    let current_model = chat.current_model().to_string();
+    let mut models = chat
+        .model_catalog
+        .try_list_models()
+        .expect("test model catalog should be infallible");
+    if let Some(preset) = models
+        .iter_mut()
+        .find(|preset| preset.model == current_model)
+    {
+        preset.metered_limit_id = Some(limit_id.to_string());
+    } else {
+        let mut preset = models
+            .first()
+            .cloned()
+            .expect("test model catalog should have at least one model");
+        preset.id = current_model.clone();
+        preset.model = current_model.clone();
+        preset.display_name = current_model;
+        preset.metered_limit_id = Some(limit_id.to_string());
+        models.push(preset);
+    }
+    chat.model_catalog = std::sync::Arc::new(crate::model_catalog::ModelCatalog::new(models));
+}
+
 /// Receiving a token usage update without usage clears the context indicator.
 #[tokio::test]
 async fn token_count_none_resets_context_indicator() {
@@ -951,6 +996,66 @@ async fn rate_limit_switch_prompt_skips_non_codex_limit() {
 }
 
 #[tokio::test]
+async fn rate_limit_switch_prompt_uses_spark_bucket_for_spark_model() {
+    let (mut chat, _, _) = make_chatwidget_manual(Some("gpt-5.3-spark")).await;
+    chat.has_chatgpt_account = true;
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex", 95, /*rate_limit_reached_type*/ None,
+    )));
+    assert!(matches!(
+        chat.rate_limit_switch_prompt,
+        RateLimitSwitchPromptState::Idle
+    ));
+
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex_bengalfox",
+        95,
+        /*rate_limit_reached_type*/ None,
+    )));
+    assert!(matches!(
+        chat.rate_limit_switch_prompt,
+        RateLimitSwitchPromptState::Pending
+    ));
+}
+
+#[tokio::test]
+async fn status_line_uses_active_spark_rate_limit_bucket() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.3-spark")).await;
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex", 95, /*rate_limit_reached_type*/ None,
+    )));
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex_bengalfox",
+        20,
+        /*rate_limit_reached_type*/ None,
+    )));
+
+    assert_eq!(
+        chat.status_line_value_for_item(crate::bottom_pane::StatusLineItem::FiveHourLimit),
+        Some("usage 80%".to_string())
+    );
+}
+
+#[tokio::test]
+async fn status_line_does_not_fallback_to_codex_when_spark_bucket_is_missing() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.3-spark")).await;
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex", 95, /*rate_limit_reached_type*/ None,
+    )));
+
+    assert_eq!(
+        chat.status_line_value_for_item(crate::bottom_pane::StatusLineItem::FiveHourLimit),
+        None
+    );
+}
+
+#[tokio::test]
 async fn rate_limit_switch_prompt_shows_once_per_session() {
     let (mut chat, _, _) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.has_chatgpt_account = true;
@@ -1051,6 +1156,76 @@ async fn workspace_member_usage_limit_prompts_and_sends_usage_limit() {
     );
     let popup = render_bottom_popup(&chat, /*width*/ 100);
     assert_chatwidget_snapshot!("workspace_member_usage_limit_prompt", popup);
+
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let event = next_send_add_credits_nudge_email_event(&mut rx);
+    assert_eq!(event, AddCreditsNudgeCreditType::UsageLimit);
+}
+
+#[tokio::test]
+async fn usage_limit_error_ignores_inactive_codex_state_for_spark_model() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.3-spark")).await;
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex",
+        100,
+        Some(RateLimitReachedType::WorkspaceMemberUsageLimitReached),
+    )));
+
+    chat.on_rate_limit_error(
+        RateLimitErrorKind::UsageLimit,
+        "Usage limit reached.".to_string(),
+    );
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(
+        !popup.contains("Request a limit increase from your owner"),
+        "popup: {popup}"
+    );
+    assert_no_owner_nudge_or_rate_limit_refresh(&mut rx);
+}
+
+#[tokio::test]
+async fn usage_limit_error_does_not_reuse_codex_state_after_switching_to_spark_model() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex",
+        100,
+        Some(RateLimitReachedType::WorkspaceMemberUsageLimitReached),
+    )));
+    chat.set_model("gpt-5.3-spark");
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+
+    chat.on_rate_limit_error(
+        RateLimitErrorKind::UsageLimit,
+        "Usage limit reached.".to_string(),
+    );
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(
+        !popup.contains("Request a limit increase from your owner"),
+        "popup: {popup}"
+    );
+    assert_no_owner_nudge_or_rate_limit_refresh(&mut rx);
+}
+
+#[tokio::test]
+async fn usage_limit_error_uses_active_spark_state_for_spark_model() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.3-spark")).await;
+    set_current_model_metered_limit(&mut chat, "codex_bengalfox");
+    chat.on_rate_limit_snapshot(Some(rate_limit_snapshot_for(
+        "codex_bengalfox",
+        100,
+        Some(RateLimitReachedType::WorkspaceMemberUsageLimitReached),
+    )));
+
+    chat.on_rate_limit_error(
+        RateLimitErrorKind::UsageLimit,
+        "Usage limit reached.".to_string(),
+    );
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    assert!(
+        popup.contains("Request a limit increase from your owner"),
+        "popup: {popup}"
+    );
 
     chat.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     let event = next_send_add_credits_nudge_email_event(&mut rx);

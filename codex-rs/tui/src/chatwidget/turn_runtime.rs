@@ -363,22 +363,30 @@ impl ChatWidget {
     }
 
     pub(super) fn on_rate_limit_error(&mut self, error_kind: RateLimitErrorKind, message: String) {
-        let rate_limit_reached_type = self.codex_rate_limit_reached_type.map(|kind| {
-            if matches!(error_kind, RateLimitErrorKind::UsageLimit) {
-                match kind {
-                    RateLimitReachedType::WorkspaceOwnerCreditsDepleted => {
-                        RateLimitReachedType::WorkspaceOwnerUsageLimitReached
+        let active_limit_id = self.current_model_rate_limit_id();
+        let rate_limit_reached_type = self
+            .rate_limit_reached_type_by_limit_id
+            .get(active_limit_id.as_str())
+            .copied()
+            .map(|kind| {
+                if matches!(error_kind, RateLimitErrorKind::UsageLimit) {
+                    match kind {
+                        RateLimitReachedType::WorkspaceOwnerCreditsDepleted => {
+                            RateLimitReachedType::WorkspaceOwnerUsageLimitReached
+                        }
+                        RateLimitReachedType::WorkspaceMemberCreditsDepleted => {
+                            RateLimitReachedType::WorkspaceMemberUsageLimitReached
+                        }
+                        other => other,
                     }
-                    RateLimitReachedType::WorkspaceMemberCreditsDepleted => {
-                        RateLimitReachedType::WorkspaceMemberUsageLimitReached
-                    }
-                    other => other,
+                } else {
+                    kind
                 }
-            } else {
-                kind
-            }
-        });
-        self.codex_rate_limit_reached_type = rate_limit_reached_type;
+            });
+        if let Some(rate_limit_reached_type) = rate_limit_reached_type {
+            self.rate_limit_reached_type_by_limit_id
+                .insert(active_limit_id, rate_limit_reached_type);
+        }
 
         match rate_limit_reached_type {
             Some(RateLimitReachedType::WorkspaceOwnerCreditsDepleted) => {

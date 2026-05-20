@@ -6,9 +6,14 @@ use codex_app_server_protocol::CodexErrorInfo as AppServerCodexErrorInfo;
 pub(super) const NUDGE_MODEL_SLUG: &str = "gpt-5.4-mini";
 pub(super) const RATE_LIMIT_SWITCH_PROMPT_THRESHOLD: f64 = 90.0;
 
+const DEFAULT_RATE_LIMIT_ID: &str = "codex";
 const RATE_LIMIT_WARNING_THRESHOLDS: [f64; 3] = [75.0, 90.0, 95.0];
 const PRIMARY_LIMIT_FALLBACK_LABEL: &str = "usage";
 const SECONDARY_LIMIT_FALLBACK_LABEL: &str = "secondary usage";
+
+fn normalize_rate_limit_id(limit_id: &str) -> String {
+    limit_id.trim().to_ascii_lowercase().replace('-', "_")
+}
 
 #[derive(Default)]
 pub(super) struct RateLimitWarningState {
@@ -151,12 +156,44 @@ pub(super) fn is_app_server_cyber_policy_error(info: &AppServerCodexErrorInfo) -
 }
 
 impl ChatWidget {
+    fn current_model_explicit_rate_limit_id(&self) -> Option<String> {
+        let current_model = self.current_model();
+        self.model_catalog
+            .try_list_models()
+            .ok()
+            .and_then(|models| {
+                models
+                    .into_iter()
+                    .find(|preset| preset.model == current_model)
+                    .and_then(|preset| preset.metered_limit_id)
+            })
+            .map(|limit_id| normalize_rate_limit_id(&limit_id))
+            .filter(|limit_id| !limit_id.is_empty())
+    }
+
+    pub(super) fn current_model_rate_limit_id(&self) -> String {
+        self.current_model_explicit_rate_limit_id()
+            .unwrap_or_else(|| DEFAULT_RATE_LIMIT_ID.to_string())
+    }
+
+    pub(super) fn active_rate_limit_snapshot(&self) -> Option<&RateLimitSnapshotDisplay> {
+        if let Some(active_limit_id) = self.current_model_explicit_rate_limit_id() {
+            self.rate_limit_snapshots_by_limit_id
+                .get(active_limit_id.as_str())
+        } else {
+            self.rate_limit_snapshots_by_limit_id
+                .get(DEFAULT_RATE_LIMIT_ID)
+        }
+    }
+
     pub(crate) fn on_rate_limit_snapshot(&mut self, snapshot: Option<RateLimitSnapshot>) {
         if let Some(mut snapshot) = snapshot {
             let limit_id = snapshot
                 .limit_id
-                .clone()
-                .unwrap_or_else(|| "codex".to_string());
+                .as_deref()
+                .map(normalize_rate_limit_id)
+                .filter(|limit_id| !limit_id.is_empty())
+                .unwrap_or_else(|| DEFAULT_RATE_LIMIT_ID.to_string());
             let limit_label = snapshot
                 .limit_name
                 .clone()
@@ -175,13 +212,15 @@ impl ChatWidget {
 
             self.plan_type = snapshot.plan_type.or(self.plan_type);
 
-            let is_codex_limit = limit_id.eq_ignore_ascii_case("codex");
-            if is_codex_limit
-                && let Some(rate_limit_reached_type) = snapshot.rate_limit_reached_type
-            {
-                self.codex_rate_limit_reached_type = Some(rate_limit_reached_type);
+            let active_limit_id = self.current_model_rate_limit_id();
+            let is_active_limit = limit_id.eq_ignore_ascii_case(active_limit_id.as_str());
+            if let Some(rate_limit_reached_type) = snapshot.rate_limit_reached_type {
+                self.rate_limit_reached_type_by_limit_id
+                    .insert(limit_id.clone(), rate_limit_reached_type);
+            } else {
+                self.rate_limit_reached_type_by_limit_id.remove(&limit_id);
             }
-            let warnings = if is_codex_limit {
+            let warnings = if is_active_limit {
                 self.rate_limit_warnings.take_warnings(
                     snapshot
                         .secondary
@@ -204,7 +243,7 @@ impl ChatWidget {
                 vec![]
             };
 
-            let high_usage = is_codex_limit
+            let high_usage = is_active_limit
                 && (snapshot
                     .secondary
                     .as_ref()
@@ -247,7 +286,7 @@ impl ChatWidget {
             }
         } else {
             self.rate_limit_snapshots_by_limit_id.clear();
-            self.codex_rate_limit_reached_type = None;
+            self.rate_limit_reached_type_by_limit_id.clear();
         }
         self.refresh_status_line();
     }

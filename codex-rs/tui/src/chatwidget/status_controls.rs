@@ -305,7 +305,7 @@ impl ChatWidget {
             }),
         );
 
-        if self.rate_limit_snapshots_by_limit_id.contains_key("codex") {
+        if self.active_rate_limit_snapshot().is_some() {
             for item in [
                 StatusSurfacePreviewItem::FiveHourLimit,
                 StatusSurfacePreviewItem::WeeklyLimit,

@@ -11271,6 +11271,12 @@
           "isDefault": {
             "type": "boolean"
           },
+          "meteredLimitId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "type": "string"
           },

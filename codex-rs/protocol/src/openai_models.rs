@@ -147,6 +147,9 @@ pub struct ModelPreset {
     /// Service tiers this model can run with.
     #[serde(default)]
     pub service_tiers: Vec<ModelServiceTier>,
+    /// Metered usage bucket for this model, when it differs from the default Codex bucket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered_limit_id: Option<String>,
     /// Whether this is the default model for new users.
     pub is_default: bool,
     /// recommended upgrade model
@@ -270,6 +273,9 @@ pub struct ModelInfo {
     pub additional_speed_tiers: Vec<String>,
     #[serde(default)]
     pub service_tiers: Vec<ModelServiceTier>,
+    /// Metered usage bucket for this model, when it differs from the default Codex bucket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered_limit_id: Option<String>,
     pub availability_nux: Option<ModelAvailabilityNux>,
     pub upgrade: Option<ModelInfoUpgrade>,
     pub base_instructions: String,
@@ -455,6 +461,7 @@ impl From<ModelInfo> for ModelPreset {
             supports_personality,
             additional_speed_tiers: info.additional_speed_tiers,
             service_tiers: info.service_tiers,
+            metered_limit_id: info.metered_limit_id,
             is_default: false, // default is the highest priority available model
             upgrade: info.upgrade.as_ref().map(|upgrade| ModelUpgrade {
                 id: upgrade.model.clone(),
@@ -576,6 +583,7 @@ mod tests {
             priority: 1,
             additional_speed_tiers: Vec::new(),
             service_tiers: Vec::new(),
+            metered_limit_id: None,
             availability_nux: None,
             upgrade: None,
             base_instructions: "base".to_string(),
@@ -847,6 +855,7 @@ mod tests {
             }),
             additional_speed_tiers: vec![SPEED_TIER_FAST.to_string()],
             service_tiers: Vec::new(),
+            metered_limit_id: Some("codex_bengalfox".to_string()),
             ..test_model(/*spec*/ None)
         });
 
@@ -857,6 +866,7 @@ mod tests {
             })
         );
         assert!(preset.supports_fast_mode());
+        assert_eq!(preset.metered_limit_id.as_deref(), Some("codex_bengalfox"));
     }
 
     #[test]

@@ -53,6 +53,7 @@ fn model_from_preset(preset: ModelPreset) -> Model {
                 description: service_tier.description,
             })
             .collect(),
+        metered_limit_id: preset.metered_limit_id,
         is_default: preset.is_default,
     }
 }

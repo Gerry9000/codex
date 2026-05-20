@@ -1112,6 +1112,7 @@ fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
                 description: service_tier.description,
             })
             .collect(),
+        metered_limit_id: model.metered_limit_id,
         is_default: model.is_default,
         upgrade,
         show_in_picker: !model.hidden,

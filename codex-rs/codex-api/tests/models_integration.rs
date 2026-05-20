@@ -76,6 +76,7 @@ async fn models_client_hits_models_endpoint() {
             priority: 1,
             additional_speed_tiers: Vec::new(),
             service_tiers: Vec::new(),
+            metered_limit_id: Some("codex_bengalfox".to_string()),
             upgrade: None,
             base_instructions: "base instructions".to_string(),
             model_messages: None,
@@ -120,6 +121,10 @@ async fn models_client_hits_models_endpoint() {
 
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].slug, "gpt-test");
+    assert_eq!(
+        models[0].metered_limit_id.as_deref(),
+        Some("codex_bengalfox")
+    );
 
     let received = server
         .received_requests()

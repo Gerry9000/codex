@@ -98,6 +98,8 @@ pub struct Model {
     pub additional_speed_tiers: Vec<String>,
     #[serde(default)]
     pub service_tiers: Vec<ModelServiceTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered_limit_id: Option<String>,
     // Only one model should be marked as default.
     pub is_default: bool,
 }
